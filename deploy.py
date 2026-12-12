@@ -5,7 +5,8 @@ import json
 import os
 import pwd
 import re
-import secrets
+import getpass
+import web_auth
 import subprocess
 import sys
 import time
@@ -15,7 +16,7 @@ from state import atomic, host, port
 SRC = Path(__file__).resolve().parent
 ENGINE = "port-forward-web"
 WEB = ENGINE + "-web"
-FILES = ("portforwarder.py","relay.py","state.py","index.html","deploy.py","VERSION",
+FILES = ("portforwarder.py","relay.py","state.py","web_auth.py","login.html","index.html","deploy.py","VERSION",
          "README.md","pfw-menu.sh","pfw-install.sh","uninstall.sh")
 UNITDIR = Path("/etc/systemd/system")
 MENU = Path("/usr/local/bin/pfw-menu")
@@ -82,7 +83,7 @@ def checked_path(p):
 
 def unit_text(app,etc,v,web):
     cmd = str(Path(sys.executable).resolve())+" -B "+str(app/"portforwarder.py")
-    return "[Unit]\nAfter=network.target"+(" "+ENGINE+".service" if web else "")+"\n[Service]\nType=simple\nWorkingDirectory="+str(app)+"\nEnvironmentFile="+str(etc/"service.env")+"\nUser="+v["SERVICE_USER"]+"\nGroup="+v["SERVICE_GROUP"]+"\n"+("" if web else "RuntimeDirectory=port-forward-web\nRuntimeDirectoryMode=0700\n")+"AmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\nNoNewPrivileges=yes\nPrivateTmp=yes\nExecStart="+cmd+(" --web --host ${WEB_HOST} --port ${WEB_PORT} --password-file "+str(etc/"web.password") if web else " --config ${CONFIG_FILE}")+"\nRestart=on-failure\nRestartSec=3\n[Install]\nWantedBy=multi-user.target\n"
+    return "[Unit]\nAfter=network.target"+(" "+ENGINE+".service" if web else "")+"\n[Service]\nType=simple\nWorkingDirectory="+str(app)+"\nEnvironmentFile="+str(etc/"service.env")+"\nUser="+v["SERVICE_USER"]+"\nGroup="+v["SERVICE_GROUP"]+"\n"+("" if web else "RuntimeDirectory=port-forward-web\nRuntimeDirectoryMode=0700\n")+"AmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\nNoNewPrivileges=yes\nPrivateTmp=yes\nExecStart="+cmd+(" --web --host ${WEB_HOST} --port ${WEB_PORT} --account-file "+str(etc/"web.account") if web else " --config ${CONFIG_FILE}")+"\nRestart=on-failure\nRestartSec=3\n[Install]\nWantedBy=multi-user.target\n"
 
 def ready(service, probe=None):
     ctl("restart",service)
@@ -94,18 +95,68 @@ def ready(service, probe=None):
     raise RuntimeError(service+" did not become ready")
 
 def probe_web(v, etc):
-    import base64
     import http.client
     h = {"0.0.0.0":"127.0.0.1","::":"::1"}.get(v["WEB_HOST"],v["WEB_HOST"])
     conn = http.client.HTTPConnection(h,int(v["WEB_PORT"]),timeout=.5)
     try:
-        auth = base64.b64encode(("admin:"+(etc/"web.password").read_text().strip()).encode()).decode()
-        conn.request("GET","/api/state",headers={"Authorization":"Basic "+auth})
-        return conn.getresponse().status == 200
+        conn.request("GET","/health")
+        response = conn.getresponse()
+        return response.status == 200 and response.read(64) == b'{"service":"pfw"}'
     except (OSError,http.client.HTTPException):
         return False
     finally:
         conn.close()
+
+def prompt_account(previous=None, username=None, password_stdin=False):
+    default = previous["username"] if previous else "admin"
+    if password_stdin:
+        password = sys.stdin.readline().rstrip("\r\n")
+        if not password:
+            raise ValueError("未收到 Web 密码")
+    else:
+        if not sys.stdin.isatty():
+            raise ValueError("非交互安装请使用 --web-username 用户名 --web-password-stdin")
+        if username is None:
+            username = input(f"Web 用户名 [{default}]: ").strip() or default
+        prompt = "新密码（留空保留原密码）: " if previous else "Web 密码（至少 12 位）: "
+        password = getpass.getpass(prompt)
+        if password and password != getpass.getpass("确认密码: "):
+            raise ValueError("两次密码输入不一致")
+    return web_auth.account(username if username is not None else default, password or None, previous)
+
+
+def setup_account(etc, args):
+    saved = etc/"web.account"
+    legacy = etc/"web.password"
+    name = etc/"web.username"
+    previous = None
+    if saved.exists():
+        previous = json.loads(saved.read_bytes())
+    elif legacy.exists():
+        user = name.read_text().strip() if name.exists() else "admin"
+        previous = web_auth.account(user, legacy.read_text().strip())
+    username = getattr(args, "web_username", None)
+    from_stdin = getattr(args, "web_password_stdin", False)
+    if from_stdin or not previous:
+        return prompt_account(previous, username, from_stdin)
+    if username is not None:
+        return web_auth.account(username, None, previous)
+    return previous
+
+
+def write_account(path, record, uid, gid):
+    web_auth.save(path, record)
+    os.chown(path, uid, gid, follow_symlinks=False)
+
+
+def change_account(etc):
+    path = etc/"web.account"
+    st = path.stat()
+    previous = json.loads(path.read_bytes())
+    updated = prompt_account(previous)
+    write_account(path, updated, st.st_uid, st.st_gid)
+    print("Web 账号已更新，请重新登录")
+
 
 def copy_program(app):
     for name in FILES:
@@ -137,7 +188,7 @@ def install(args):
     user = pwd.getpwnam(v["SERVICE_USER"]).pw_uid
     group = grp.getgrnam(v["SERVICE_GROUP"]).gr_gid
     cfg = Path(v["CONFIG_FILE"])
-    for path in (cfg,etc/"web.password",etc/"service.env"):
+    for path in (cfg,etc/"web.password",etc/"web.username",etc/"web.account",etc/"service.env"):
         if path.is_symlink() or (path.exists() and not path.is_file()):
             raise ValueError("拒绝使用符号链接或非普通配置文件: "+str(path))
     if cfg.exists():
@@ -150,21 +201,20 @@ def install(args):
         st = cfg.parent.stat()
         if not (st.st_uid == user and st.st_mode & stat.S_IWUSR):
             raise ValueError("自定义配置目录须可由原服务用户写入")
+    account = setup_account(etc, args)
     app.mkdir(parents=True,exist_ok=True)
     copy_program(app)
     atomic(app/".pfw-owned",json.dumps({"app":str(app),"etc":str(etc)}).encode())
     if not (etc/"service.env").exists() or new:
         write_settings(etc/"service.env",new)
-    if not (etc/"web.password").exists():
-        atomic(etc/"web.password",(secrets.token_urlsafe(32)+"\n").encode())
-    for path in (etc/"web.password",etc/"service.env"):
-        os.chown(path,0,group)
-        os.chmod(path,0o640)
-    if user != 0 and cfg.parent == etc:
+    write_account(etc/"web.account", account, user, group)
+    os.chown(etc/"service.env",0,group)
+    os.chmod(etc/"service.env",0o640)
+    if user != 0:
         # Sticky directory: service can replace its config but not root-owned credentials.
         os.chown(etc,0,group)
         os.chmod(etc,0o1770)
-        if cfg.exists():
+        if cfg.exists() and cfg.parent == etc:
             os.chown(cfg,user,group,follow_symlinks=False)
     for name in (ENGINE,WEB):
         p = UNITDIR/(name+".service")
@@ -178,7 +228,9 @@ def install(args):
     if not args.no_start:
         ready(ENGINE)
         ready(WEB,lambda:probe_web(v,etc))
-    print("安装完成。Web 用户：admin；密码文件："+str(etc/"web.password")+"；管理：sudo pfw-menu")
+    for legacy in ("web.password","web.username"):
+        (etc/legacy).unlink(missing_ok=True)
+    print("安装完成。Web 用户："+account["username"]+"；管理：sudo pfw-menu")
     if v["WEB_HOST"] not in ("127.0.0.1","::1","localhost"):
         print("保留原面板监听地址；请通过 VPN 或 HTTPS 反代访问，勿在公网明文传输管理密码。")
 
@@ -211,7 +263,7 @@ def uninstall(app,etc,remove):
     for n in FILES+(".pfw-owned",):
         (app/n).unlink(missing_ok=True)
     if remove:
-        for n in ("config.json","web.password","service.env"):
+        for n in ("config.json","web.password","web.username","web.account","service.env"):
             (etc/n).unlink(missing_ok=True)
     for p in (app,etc):
         if p.exists() and not any(p.iterdir()):
@@ -226,17 +278,22 @@ def main():
     for o in ("host","port","user","group","install-dir","config-dir"):
         p.add_argument("--"+o)
     p.add_argument("--no-start",action="store_true")
+    p.add_argument("--web-username", help="Web 登录用户名（与 Linux 服务用户无关）")
+    p.add_argument("--web-password-stdin", action="store_true", help="从标准输入读取一行 Web 密码")
     p.add_argument("--remove-config",action="store_true")
     a = p.parse_args()
     if sys.platform != "linux" or os.geteuid() != 0:
         p.error("请在 Linux 上使用 sudo")
     if a.action == "install":
-        return install(a)
+        try:
+            return install(a)
+        except (ValueError, EOFError) as exc:
+            p.error(str(exc))
     app,etc = locations(UNITDIR/(ENGINE+".service"),a.install_dir,a.config_dir)
     if a.action == "uninstall":
         return uninstall(app,etc,a.remove_config)
     while True:
-        print("1 状态  2 启动  3 停止  4 重启  5 Web端口  6 Web地址  7 日志  8 实时日志  9 配置  10 路径  11 卸载  0 退出")
+        print("1 状态  2 启动  3 停止  4 重启  5 Web端口  6 Web地址  7 日志  8 实时日志  9 配置  10 路径  11 卸载  12 修改 Web 用户名或密码  0 退出")
         q=input("> ").strip()
         if q=="0": break
         try:
@@ -247,6 +304,7 @@ def main():
             elif q in ("7","8"): subprocess.run(["journalctl","-u",ENGINE,"-u",WEB]+(["-f"] if q=="8" else ["-n","100","--no-pager"]))
             elif q=="9": print(Path(env_values(etc/"service.env")["CONFIG_FILE"]).read_text())
             elif q=="10": print(app,etc)
+            elif q=="12": change_account(etc)
             elif q=="11" and input("输入 YES 卸载: ")=="YES":
                 return uninstall(app,etc,input("同时删除默认配置和密码？输入 yes: ")=="yes")
         except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:

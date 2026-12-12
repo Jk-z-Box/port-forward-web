@@ -1,9 +1,23 @@
-# Port Forward Web v1.4.0
+# Port Forward Web v1.5.0
 
 Linux / systemd / Python 3.9+。部署不需要 pip。按目标分组管理 IPv4 / IPv6 TCP、UDP 规则，支持双协议单行编辑。
 解压完整发行包后运行 `sudo bash pfw-install.sh`。默认面板 127.0.0.1:8080，新装以 pfw 服务账号运行。
-使用 `ssh -L 18080:127.0.0.1:8080 用户@转发机` 后打开 http://127.0.0.1:18080 ，登录名 admin，初始密码见配置目录 web.password（sudo 查看）。
-远程访问使用 SSH / VPN 或 HTTPS 反代，不要直接暴露 HTTP Basic 密码。
+首次安装会提示设置 Web 用户名（回车默认 admin）和密码（12–256 字符，隐藏输入并确认）。Web 账号与 Linux 服务用户无关。
+使用 `ssh -L 18080:127.0.0.1:8080 用户@转发机` 后打开 http://127.0.0.1:18080 。避免公网明文 HTTP，建议使用 SSH、VPN 或独立域名的 HTTPS 反代。
+
+## 一键安装或升级
+
+```bash
+(d=$(mktemp -d) && cd "$d" && curl -fsSL https://github.com/Jk-z-Box/port-forward-web/releases/download/v1.5.0/port-forward-web-v1.5.0.tar.gz -o pfw.tgz && echo "f874e77b2e0c18ca9e90fc4c388006023ff0bb6a27d8d040362bf5923ab6fa6d  pfw.tgz" | sha256sum -c - && tar -xzf pfw.tgz && sudo bash port-forward-web/pfw-install.sh)
+```
+
+## 账号与登录
+面板右上角“账号设置”可改用户名或密码，需验证当前密码。忘记密码时用 `sudo pfw-menu` 选择 12 重置。新密码留空可仅改名。
+升级自动沿用已有账号，将 web.username（缺省 admin）和 web.password 迁移为 web.account 中的加盐 PBKDF2 哈希，成功后移除旧明文。不能反查密码。
+自动化安装可传 `sudo bash pfw-install.sh --web-username operator --web-password-stdin < /安全目录/密码文件`，只读取第一行，请限制输入文件权限。
+登录使用 HttpOnly、SameSite=Strict Cookie，8 小时到期，退出立即注销本次会话；改账号、重置密码或重启面板会注销全部会话。
+HTTPS 页面登录时自动设置 Secure；仅提供 HTTPS 的反向代理可在 service.env 设置 PFW_SECURE_COOKIE=1 后重启 Web 服务强制开启。不同端口会共享同一主机的 Cookie，管理页面请使用独立主机名。
+API 不接受 Basic。POST /api/login 发送 JSON 格式的 username 和 password，并保存响应 Cookie；后续请求携带 Cookie。所有写请求需 Content-Type: application/json 和 X-PFW: 1。POST /api/logout 结束会话。
 
 ## 升级与运维
 升级前备份程序、两个 unit（若存在）和配置目录；维护窗口执行安装脚本，升级程序会重启引擎，中断现有连接。
@@ -19,12 +33,5 @@ Linux / systemd / Python 3.9+。部署不需要 pip。按目标分组管理 IPv4
 运行 `PYTHONPATH=. python3 -m unittest discover -s tests -v`。测试需要 Paramiko，发行服务本身不需要。
 SSH 协议测试真实等待 65 秒且不开保活；本地 socketpair 无须开放网络监听。部署回归使用临时目录和模拟 systemd。
 发行前建议另在 Linux VM 上完成低端口、双栈、systemd 重启和外部 SSH 连接的冒烟测试。
-
-
-## 一键安装或升级
-
-```bash
-(d=$(mktemp -d) && cd "$d" && curl -fsSL https://github.com/Jk-z-Box/port-forward-web/releases/download/v1.4.0/port-forward-web-v1.4.0.tar.gz -o pfw.tgz && echo '414ef66ffd86a0e3426b07b5f3898e5a3203a0c0f23c38d5bafb3a09bce17194  pfw.tgz' | sha256sum -c - && tar -xzf pfw.tgz && sudo bash port-forward-web/pfw-install.sh)
-```
 
 Linux 回归工作流模板位于 tests/linux-ci.yml，未自动启用。

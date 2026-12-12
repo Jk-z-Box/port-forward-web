@@ -9,7 +9,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 stage="$tmp/port-forward-web"
 mkdir "$stage"
-files=(VERSION README.md deploy.py index.html pfw-install.sh pfw-menu.sh portforwarder.py relay.py state.py uninstall.sh publish.sh tests .github)
+files=(VERSION README.md deploy.py index.html login.html web_auth.py pfw-install.sh pfw-menu.sh portforwarder.py relay.py state.py uninstall.sh publish.sh tests)
 for f in "${files[@]}"; do cp -R "$f" "$stage/"; done
 find "$stage" -name __pycache__ -type d -prune -exec rm -rf {} +
 export COPYFILE_DISABLE=1

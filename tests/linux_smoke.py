@@ -1,20 +1,19 @@
 """Run only on an isolated Linux CI runner after a fresh systemd install."""
-import base64
+import http.cookiejar
+import sys
 import json
 import socket
 import threading
 import urllib.request
-from pathlib import Path
-
-password = Path("/etc/port-forward-web/web.password").read_text().strip()
-auth = "Basic "+base64.b64encode(("admin:"+password).encode()).decode()
+opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 def api(path, data=None, method=None):
     req = urllib.request.Request("http://127.0.0.1:8080"+path,
         data=None if data is None else json.dumps(data).encode(),method=method,
-        headers={"Authorization":auth,"Content-Type":"application/json"})
-    with urllib.request.urlopen(req, timeout=5) as r:
+        headers={"X-PFW":"1","Content-Type":"application/json"})
+    with opener.open(req, timeout=5) as r:
         return json.load(r)
 
+api("/api/login",{"username":"ci","password":sys.stdin.readline().strip()})
 api("/api/groups",{"name":"CI","target_host":"::1"})
 gid = next(g["id"] for g in api("/api/state")["groups"] if g["name"]=="CI")
 def echo(sock, tcp):

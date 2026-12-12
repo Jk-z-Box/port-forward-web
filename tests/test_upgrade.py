@@ -8,6 +8,14 @@ from unittest.mock import patch, Mock
 import deploy
 
 class Upgrade(unittest.TestCase):
+    def test_stock_140_defaults_to_admin(self):
+        with tempfile.TemporaryDirectory() as td:
+            etc=Path(td)
+            (etc/"web.password").write_text("test-generated-legacy-password\n")
+            record=deploy.setup_account(etc, Namespace())
+            self.assertEqual(record["username"],"admin")
+            self.assertTrue(deploy.web_auth.verify(record,"test-generated-legacy-password"))
+
     def test_upgrade_from_custom_131_preserves_config_env_and_identity(self):
         with tempfile.TemporaryDirectory() as td:
             base=Path(td).resolve()
@@ -25,13 +33,20 @@ class Upgrade(unittest.TestCase):
             sibling=app/"unrelated.data"
             sibling.write_text("untouched")
             args=Namespace(install_dir=None,config_dir=None,user=None,group=None,port=None,host=None,no_start=False)
+            (etc/"web.username").write_text("legacy-admin")
+            (etc/"web.password").write_text("legacy-demo-password")
             with patch.object(deploy,"UNITDIR",units),patch.object(deploy,"MENU",base/"menu"),patch.object(deploy,"ctl"),patch.object(deploy,"ready"),patch.object(deploy.os,"chown"),patch.object(deploy.pwd,"getpwnam",return_value=SimpleNamespace(pw_uid=1000)),patch.object(deploy.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=1000)):
                 deploy.install(args)
-                password=(etc/"web.password").read_bytes()
+                password=(etc/"web.account").read_bytes()
+                self.assertFalse((etc/"web.password").exists())
+                self.assertFalse((etc/"web.username").exists())
+                self.assertNotIn(b"legacy-demo-password", password)
+                self.assertEqual(json.loads(password)["username"], "legacy-admin")
+                self.assertTrue(deploy.web_auth.verify(json.loads(password), "legacy-demo-password"))
                 deploy.install(args)
                 self.assertEqual(old,(cfg.read_bytes(),env.read_bytes()))
                 self.assertIn("User=legacy\nGroup=legacygroup",unit.read_text())
-                self.assertEqual(password,(etc/"web.password").read_bytes())
+                self.assertEqual(password,(etc/"web.account").read_bytes())
                 self.assertEqual(deploy.locations(unit),(app,etc))
                 args.port=6789
                 deploy.install(args)

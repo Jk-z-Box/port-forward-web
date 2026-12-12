@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登录 · 端口转发管理</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin:0; min-height:100vh; display:grid; place-items:center; padding:24px; background:#f6f7f9; color:#1e252d; font:15px/1.5 system-ui,sans-serif; }
+    main { width:min(100%,360px); }
+    h1 { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:0 0 30px; font-size:23px; }
+    small { font-size:12px; color:#687386; }
+    svg { color:#1267e8; }
+    label { font-weight:600; font-size:14px; display:block; margin:16px 0 6px; }
+    input,button { font:inherit; padding:10px 12px; width:100%; border:1px solid #ccd3de; border-radius:7px; }
+    input:focus { outline:3px solid #d6e7ff; border-color:#1267e8; }
+    button { cursor:pointer; background:#1267e8; border-color:#1267e8; color:white; font-weight:600; }
+    button:hover { background:#105cc9; }
+    button:disabled { opacity:.7; }
+    #error { min-height:24px; margin:6px 0; font-size:14px; color:#b3261e; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1><svg aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18l-4-4m4 14H3l4 4"/></svg>端口转发管理 <small>v{{VERSION}}</small></h1>
+    <form id="login" method="post">
+      <label for="user">用户名</label>
+      <input id="user" name="username" autocomplete="username" required maxlength="64" autofocus>
+      <label for="pass">密码</label>
+      <input id="pass" name="password" type="password" autocomplete="current-password" maxlength="256" required>
+      <p role="alert" id="error"></p>
+      <button type="submit">登录</button>
+    </form>
+  </main>
+  <script>
+    const form = document.getElementById('login');
+    const error = document.getElementById('error');
+    const submit = form.querySelector('button');
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      submit.disabled = true;
+      error.textContent = '';
+      try {
+        const response = await fetch('/api/login', {
+          method: 'POST', headers: {'Content-Type':'application/json', 'X-PFW':'1'},
+          body: JSON.stringify(Object.fromEntries(new FormData(form)))
+        });
+        if (response.ok) location.replace('/');
+        else error.textContent = (await response.json()).error || '登录失败';
+      } catch {
+        error.textContent = '无法连接服务器';
+      } finally {
+        submit.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

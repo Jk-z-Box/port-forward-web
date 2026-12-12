@@ -12,7 +12,8 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install paramiko
       - run: python -B -m unittest discover -s tests -v
-      - run: sudo bash pfw-install.sh
       - run: |
+          pw=$(openssl rand -hex 24)
+          printf '%s\n' "$pw" | sudo bash pfw-install.sh --web-username ci --web-password-stdin
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/state)" = 401
-          sudo python3 -B tests/linux_smoke.py
+          printf '%s\n' "$pw" | python3 -B tests/linux_smoke.py

@@ -101,8 +101,14 @@
     .check input { width: auto; min-height: auto; }
     .toast { position: fixed; right: 18px; bottom: 18px; background: #1f2937; color: white; padding: 10px 12px; border-radius: 7px; opacity: 0; transform: translateY(8px); transition: .2s; }
     .toast.show { opacity: 1; transform: translateY(0); }
+    #account { width: min(410px, 94%); color: inherit; }
+    #account::backdrop { background: #11182766; }
+    #accountError { color: var(--bad); font-size: 14px; }
+    #account label { font-size: 14px; display:grid; gap:5px; }
     @media (max-width: 900px) {
-      header { padding: 0 16px; }
+      header { padding: 12px 16px; height:auto; flex-wrap:wrap; gap:10px; }
+      .topbar { gap:6px; }
+      .topbar button { font-size:14px; padding:0 8px; }
       main { padding: 16px; }
       .layout, .stats { grid-template-columns: 1fr; }
       .side { position: static; }
@@ -116,6 +122,8 @@
     <div class="topbar">
       <button class="ghost" onclick="refresh()">刷新</button>
       <button class="primary" onclick="saveAll()">保存配置</button>
+      <button onclick="openAccount()">账号设置</button>
+      <button onclick="logout()">退出</button>
     </div>
   </header>
   <main>
@@ -188,6 +196,20 @@
       </form>
     </div>
   </div>
+  <dialog class="dialog" id="account" aria-labelledby="accountTitle">
+    <div class="dialog-head"><h2 id="accountTitle">账号设置</h2></div>
+    <form id="credentials" method="post">
+      <label>用户名<input name="username" required maxlength="64" autocomplete="username"></label>
+      <label>当前密码<input name="current_password" required type="password" autocomplete="current-password"></label>
+      <label>新密码<input name="password" type="password" minlength="12" maxlength="256" autocomplete="new-password" placeholder="至少 12 位，留空则不修改"></label>
+      <label>确认新密码<input name="confirm" type="password" autocomplete="new-password"></label>
+      <div role="alert" id="accountError"></div>
+      <div class="form-actions">
+        <button type="button" onclick="accountDialog.close()">取消</button>
+        <button class="primary" type="submit">保存并重新登录</button>
+      </div>
+    </form>
+  </dialog>
   <div id="toast" class="toast"></div>
   <script>
     let state = { groups: [], rules: [], runtime: {} };
@@ -196,12 +218,42 @@
     async function api(path, options = {}) {
       const res = await fetch(path, {
         ...options,
-        headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+        headers: { 'Content-Type': 'application/json', 'X-PFW':'1', ...(options.headers || {}) },
       });
+      if (res.status === 401) location.replace('/');
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error || '请求失败');
       return body;
     }
+    const accountDialog = document.getElementById('account');
+    const accountForm = document.getElementById('credentials');
+    const accountError = document.getElementById('accountError');
+    function openAccount() {
+      accountForm.reset();
+      accountForm.elements.username.value = state.username || '';
+      accountError.textContent = '';
+      accountDialog.showModal();
+    }
+    accountDialog.addEventListener('close', () => accountForm.reset());
+    accountForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      const {username, current_password, password, confirm} = Object.fromEntries(new FormData(accountForm));
+      if (password !== confirm) {
+        accountError.textContent = '两次输入的新密码不一致';
+        return;
+      }
+      try {
+        await api('/api/account', {method:'POST', body:JSON.stringify({username,current_password,password})});
+        location.replace('/');
+      } catch (err) {
+        accountError.textContent = err.message;
+      }
+    });
+    async function logout() {
+      await api('/api/logout', {method:'POST',body:'{}'});
+      location.replace('/');
+    }
+    window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
     function showToast(text) {
       const el = document.getElementById('toast');
       el.textContent = text; el.classList.add('show');
