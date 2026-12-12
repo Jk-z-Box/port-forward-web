@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>端口转发管理 v{{VERSION}}</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --panel: #ffffff;
+      --text: #1e252d;
+      --muted: #687386;
+      --line: #dde2ea;
+      --accent: #1267e8;
+      --accent-soft: #e8f1ff;
+      --good: #14824c;
+      --bad: #b3261e;
+      --warn: #8a5b00;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); }
+    header {
+      height: 64px; display: flex; align-items: center; justify-content: space-between;
+      padding: 0 28px; background: var(--panel); border-bottom: 1px solid var(--line);
+      position: sticky; top: 0; z-index: 10;
+    }
+    h1 { font-size: 19px; margin: 0; letter-spacing: 0; display: flex; align-items: baseline; gap: 8px; }
+    .version { color: var(--muted); font-size: 12px; font-weight: 600; }
+    main { max-width: 1180px; margin: 0 auto; padding: 24px; }
+    button, input, select, textarea {
+      font: inherit; border: 1px solid var(--line); border-radius: 7px; background: #fff;
+    }
+    button {
+      cursor: pointer; min-height: 36px; padding: 0 12px; display: inline-flex;
+      align-items: center; gap: 6px; color: var(--text);
+    }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.ghost { background: transparent; }
+    button.danger { color: var(--bad); }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    input, select, textarea { min-height: 38px; padding: 7px 10px; width: 100%; }
+    textarea { resize: vertical; min-height: 72px; }
+    .topbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
+    .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+    .stat b { display: block; font-size: 24px; margin-top: 4px; }
+    .label { color: var(--muted); font-size: 12px; }
+    .layout { display: grid; grid-template-columns: 1fr 340px; gap: 18px; align-items: start; }
+    .group {
+      background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+      margin-bottom: 12px; overflow: hidden;
+    }
+    .group-head {
+      display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center;
+      padding: 14px 16px; border-bottom: 1px solid var(--line);
+    }
+    .group-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .chev { width: 26px; height: 26px; justify-content: center; padding: 0; }
+    .name { font-weight: 700; overflow-wrap: anywhere; }
+    .target { color: var(--muted); font-size: 13px; margin-top: 3px; overflow-wrap: anywhere; }
+    .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    col.rule-col { width: 20%; }
+    col.listen-col, col.target-col { width: 24%; }
+    col.status-col { width: 13%; }
+    col.action-col { width: 19%; }
+    th, td { text-align: left; padding: 11px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+    th { font-size: 12px; color: var(--muted); font-weight: 600; background: #fbfcfe; }
+    tr:last-child td { border-bottom: 0; }
+    .proto { text-transform: uppercase; font-weight: 700; font-size: 12px; color: var(--accent); }
+    .endpoint {
+      display: block; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 17px; line-height: 1.35; overflow-wrap: anywhere; word-break: break-word;
+    }
+    .pill { display: inline-flex; align-items: center; min-height: 24px; padding: 0 8px; border-radius: 999px; font-size: 12px; }
+    .on { background: #e7f6ee; color: var(--good); }
+    .off { background: #f3f4f6; color: var(--muted); }
+    .err { background: #fff0ed; color: var(--bad); }
+    .side { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px; position: sticky; top: 84px; }
+    .side h2 { margin: 0 0 12px; font-size: 16px; }
+    form { display: grid; gap: 10px; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 12px; }
+    .tabs button { justify-content: center; }
+    .tabs button.active { background: var(--accent-soft); border-color: #b8d3ff; color: var(--accent); }
+    .empty { border: 1px dashed var(--line); border-radius: 8px; padding: 30px; text-align: center; color: var(--muted); background: #fff; }
+    .modal {
+      position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+      background: rgba(17, 24, 39, .42); padding: 18px; z-index: 50;
+    }
+    .modal.show { display: flex; }
+    .dialog {
+      width: min(560px, 100%); background: #fff; border: 1px solid var(--line);
+      border-radius: 8px; padding: 18px; box-shadow: 0 20px 50px rgba(15, 23, 42, .18);
+    }
+    .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+    .dialog h2 { margin: 0; font-size: 17px; }
+    .form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+    .check { display: flex; align-items: center; gap: 8px; }
+    .check input { width: auto; min-height: auto; }
+    .toast { position: fixed; right: 18px; bottom: 18px; background: #1f2937; color: white; padding: 10px 12px; border-radius: 7px; opacity: 0; transform: translateY(8px); transition: .2s; }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    @media (max-width: 900px) {
+      header { padding: 0 16px; }
+      main { padding: 16px; }
+      .layout, .stats { grid-template-columns: 1fr; }
+      .side { position: static; }
+      th:nth-child(4), td:nth-child(4) { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>端口转发管理 <span class="version">v{{VERSION}}</span></h1>
+    <div class="topbar">
+      <button class="ghost" onclick="refresh()">刷新</button>
+      <button class="primary" onclick="saveAll()">保存配置</button>
+    </div>
+  </header>
+  <main>
+    <section class="stats">
+      <div class="stat"><span class="label">分组</span><b id="statGroups">0</b></div>
+      <div class="stat"><span class="label">规则</span><b id="statRules">0</b></div>
+      <div class="stat"><span class="label">启用</span><b id="statEnabled">0</b></div>
+      <div class="stat"><span class="label">错误</span><b id="statErrors">0</b></div>
+    </section>
+    <section class="layout">
+      <div id="groups"></div>
+      <aside class="side">
+        <div class="tabs">
+          <button id="tabRule" class="active" onclick="setTab('rule')">端口规则</button>
+          <button id="tabGroup" onclick="setTab('group')">分组</button>
+        </div>
+        <div id="rulePanel">
+          <h2>新增端口规则</h2>
+          <form onsubmit="createRule(event)">
+            <label><span class="label">分组</span><select id="ruleGroup"></select></label>
+            <label><span class="label">规则名称</span><input id="ruleName" placeholder="例如 Web 管理"></label>
+            <div class="row">
+              <label><span class="label">协议</span><select id="ruleProtocol"><option value="both">TCP + UDP</option><option value="tcp">TCP</option><option value="udp">UDP</option></select></label>
+              <label><span class="label">监听端口</span><input id="listenPort" type="number" min="1" max="65535" required></label>
+            </div>
+            <label><span class="label">监听地址</span><input id="listenHost" value="0.0.0.0"></label>
+            <div class="row">
+              <label><span class="label">目标地址</span><input id="targetHost" placeholder="默认使用分组目标 IP"></label>
+              <label><span class="label">目标端口</span><input id="targetPort" type="number" min="1" max="65535" required></label>
+            </div>
+            <button class="primary" type="submit">添加规则</button>
+          </form>
+        </div>
+        <div id="groupPanel" style="display:none">
+          <h2>新增分组</h2>
+          <form onsubmit="createGroup(event)">
+            <label><span class="label">分组名称</span><input id="groupName" required placeholder="例如 生产 API"></label>
+            <label><span class="label">目标 IP / 域名</span><input id="groupTarget" required placeholder="10.0.0.20 或 2408::1"></label>
+            <label><span class="label">备注</span><textarea id="groupDesc" placeholder="业务、机房、负责人等"></textarea></label>
+            <button class="primary" type="submit">添加分组</button>
+          </form>
+        </div>
+      </aside>
+    </section>
+  </main>
+  <div id="editModal" class="modal" onclick="modalBackdrop(event)">
+    <div class="dialog">
+      <div class="dialog-head">
+        <h2>修改端口规则</h2>
+        <button class="ghost" onclick="closeEditRule()" type="button">关闭</button>
+      </div>
+      <form onsubmit="updateRule(event)">
+        <input id="editIds" type="hidden">
+        <label><span class="label">分组</span><select id="editGroup"></select></label>
+        <label><span class="label">规则名称</span><input id="editName" required></label>
+        <div class="row">
+          <label><span class="label">协议</span><select id="editProtocol"><option value="both">TCP + UDP</option><option value="tcp">TCP</option><option value="udp">UDP</option></select></label>
+          <label><span class="label">监听端口</span><input id="editListenPort" type="number" min="1" max="65535" required></label>
+        </div>
+        <label><span class="label">监听地址</span><input id="editListenHost" required></label>
+        <div class="row">
+          <label><span class="label">目标地址</span><input id="editTargetHost" required></label>
+          <label><span class="label">目标端口</span><input id="editTargetPort" type="number" min="1" max="65535" required></label>
+        </div>
+        <label class="check"><input id="editEnabled" type="checkbox"> 启用规则</label>
+        <div class="form-actions">
+          <button class="ghost" onclick="closeEditRule()" type="button">取消</button>
+          <button class="primary" type="submit">保存修改</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  <div id="toast" class="toast"></div>
+  <script>
+    let state = { groups: [], rules: [], runtime: {} };
+    let collapsed = {};
+
+    async function api(path, options = {}) {
+      const res = await fetch(path, {
+        ...options,
+        headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || '请求失败');
+      return body;
+    }
+    function showToast(text) {
+      const el = document.getElementById('toast');
+      el.textContent = text; el.classList.add('show');
+      setTimeout(() => el.classList.remove('show'), 1800);
+    }
+    function setTab(tab) {
+      document.getElementById('rulePanel').style.display = tab === 'rule' ? '' : 'none';
+      document.getElementById('groupPanel').style.display = tab === 'group' ? '' : 'none';
+      document.getElementById('tabRule').classList.toggle('active', tab === 'rule');
+      document.getElementById('tabGroup').classList.toggle('active', tab === 'group');
+    }
+    async function refresh() {
+      state = await api('/api/state');
+      render();
+    }
+    function render() {
+      document.getElementById('statGroups').textContent = state.groups.length;
+      const bundles = groupRules(state.rules);
+      document.getElementById('statRules').textContent = bundles.length;
+      document.getElementById('statEnabled').textContent = bundles.filter(r => r.ids.every(id => state.runtime[id]?.running)).length;
+      document.getElementById('statErrors').textContent = Object.values(state.runtime).filter(s => s.error).length;
+
+      const select = document.getElementById('ruleGroup');
+      select.innerHTML = state.groups.map(g => `<option value="${g.id}">${esc(g.name)} · ${esc(g.target_host)}</option>`).join('');
+      const editSelect = document.getElementById('editGroup');
+      editSelect.innerHTML = select.innerHTML;
+
+      const root = document.getElementById('groups');
+      if (!state.groups.length) {
+        root.innerHTML = '<div class="empty">还没有分组，先在右侧添加一个目标 IP 分组。</div>';
+        return;
+      }
+      root.innerHTML = state.groups.map(group => {
+        const rules = groupRules(state.rules.filter(r => r.group_id === group.id));
+        const hidden = collapsed[group.id] !== false;
+        return `<article class="group">
+          <div class="group-head">
+            <div class="group-title">
+              <button class="chev" title="展开/收起" onclick="toggleGroup('${group.id}')">${hidden ? '›' : '⌄'}</button>
+              <div>
+                <div class="name">${esc(group.name)}</div>
+                <div class="target">${esc(group.target_host)} ${group.description ? ' · ' + esc(group.description) : ''}</div>
+              </div>
+            </div>
+            <div class="actions">
+              <span class="pill">${rules.length} 条规则</span>
+              <button class="danger" onclick="deleteGroup('${group.id}')">删除</button>
+            </div>
+          </div>
+          ${hidden ? '' : renderRules(rules)}
+        </article>`;
+      }).join('');
+    }
+    function renderRules(rules) {
+      if (!rules.length) return '<div class="empty" style="margin:12px">这个分组还没有端口规则。</div>';
+      return `<table>
+        <colgroup><col class="rule-col"><col class="listen-col"><col class="target-col"><col class="status-col"><col class="action-col"></colgroup>
+        <thead><tr><th>规则</th><th>监听</th><th>目标</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody>${rules.map(r => {
+          const statuses = r.ids.map(id => state.runtime[id] || {});
+          const error = statuses.find(s => s.error)?.error || '';
+          const status = error ? `<span class="pill err">错误</span>` : statuses.every(s => s.running) ? `<span class="pill on">运行</span>` : statuses.some(s => s.running) ? `<span class="pill err">部分运行</span>` : `<span class="pill off">停用</span>`;
+          return `<tr>
+            <td><div class="name">${esc(r.name || '-')}</div><div class="proto">${esc(r.protocol)}</div></td>
+            <td><span class="endpoint">${esc(formatEndpoint(r.listen_host, r.listen_port))}</span></td>
+            <td><span class="endpoint">${esc(formatEndpoint(r.target_host, r.target_port))}</span></td>
+            <td>${status}${error ? `<div class="target">${esc(error)}</div>` : ''}</td>
+            <td><div class="actions">
+              <button onclick="openEditRule('${r.ids.join(',')}')">修改</button>
+              <button onclick="toggleRuleGroup('${r.ids.join(',')}', ${!r.enabled})">${r.enabled ? '停用' : '启用'}</button>
+              <button class="danger" onclick="deleteRuleGroup('${r.ids.join(',')}')">删除</button>
+            </div></td>
+          </tr>`;
+        }).join('')}</tbody>
+      </table>`;
+    }
+    function baseRuleName(name) {
+      return String(name || '').replace(/\s+(TCP|UDP)$/i, '');
+    }
+    function groupRules(rules) {
+      const map = new Map();
+      for (const rule of rules) {
+        const key = rule.bundle_id || rule.id;
+        if (!map.has(key)) {
+          map.set(key, { ...rule, name: rule.name, ids: [], protocols: [], enabledRules: [] });
+        }
+        const item = map.get(key);
+        item.ids.push(rule.id);
+        item.protocols.push(rule.protocol);
+        item.enabledRules.push(Boolean(rule.enabled));
+      }
+      return Array.from(map.values()).map(item => {
+        const protocols = Array.from(new Set(item.protocols.map(p => String(p).toUpperCase()))).sort();
+        return {
+          ...item,
+          protocol: protocols.length === 2 && protocols.includes('TCP') && protocols.includes('UDP') ? 'TCP+UDP' : protocols.join('+'),
+          enabled: item.enabledRules.every(Boolean),
+        };
+      });
+    }
+    function esc(value) {
+      return String(value ?? '').replace(/[&<>"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
+    }
+    function formatEndpoint(host, port) {
+      const text = String(host ?? '');
+      const clean = text.startsWith('[') && text.endsWith(']') ? text.slice(1, -1) : text;
+      return clean.includes(':') ? `[${clean}]:${port}` : `${clean}:${port}`;
+    }
+    function modalBackdrop(event) {
+      if (event.target.id === 'editModal') closeEditRule();
+    }
+    function protocolFromRules(rules) {
+      const protocols = Array.from(new Set(rules.map(r => String(r.protocol).toLowerCase()))).sort();
+      return protocols.length === 2 && protocols.includes('tcp') && protocols.includes('udp') ? 'both' : protocols[0];
+    }
+    function openEditRule(ids) {
+      const idList = ids.split(',');
+      const rules = idList.map(id => state.rules.find(r => r.id === id)).filter(Boolean);
+      const rule = rules[0];
+      if (!rule) return;
+      editIds.value = ids;
+      editGroup.value = rule.group_id;
+      editName.value = rule.name;
+      editProtocol.value = protocolFromRules(rules);
+      editListenHost.value = rule.listen_host;
+      editListenPort.value = rule.listen_port;
+      editTargetHost.value = rule.target_host;
+      editTargetPort.value = rule.target_port;
+      editEnabled.checked = rules.some(r => r.enabled);
+      document.getElementById('editModal').classList.add('show');
+    }
+    function closeEditRule() {
+      document.getElementById('editModal').classList.remove('show');
+    }
+    function toggleGroup(id) { collapsed[id] = collapsed[id] === false; render(); }
+    async function saveAll() { await api('/api/save', { method: 'POST', body: '{}' }); showToast('已保存'); }
+    async function createGroup(event) {
+      event.preventDefault();
+      await api('/api/groups', { method: 'POST', body: JSON.stringify({
+        name: groupName.value.trim(),
+        target_host: groupTarget.value.trim(),
+        description: groupDesc.value.trim(),
+      })});
+      event.target.reset(); await refresh(); showToast('分组已添加');
+    }
+    async function createRule(event) {
+      event.preventDefault();
+      const group = state.groups.find(g => g.id === ruleGroup.value);
+      if (!group) { showToast('请先添加目标 IP 分组'); return; }
+      await api('/api/rules', { method: 'POST', body: JSON.stringify({
+        group_id: ruleGroup.value,
+        name: ruleName.value.trim(),
+        protocol: ruleProtocol.value,
+        listen_host: listenHost.value.trim() || '0.0.0.0',
+        listen_port: Number(listenPort.value),
+        target_host: targetHost.value.trim() || group.target_host,
+        target_port: Number(targetPort.value),
+        enabled: false,
+      })});
+      event.target.reset(); listenHost.value = '0.0.0.0'; await refresh(); showToast('规则已添加');
+    }
+    async function toggleRule(id, enabled) {
+      await api(`/api/rules/${id}`, { method: 'PATCH', body: JSON.stringify({ enabled }) });
+      await refresh(); showToast(enabled ? '规则已启用' : '规则已停用');
+    }
+    async function toggleRuleGroup(ids, enabled) {
+      await api('/api/rules/toggle', {method:'POST',body:JSON.stringify({ids:ids.split(','),enabled})});
+      await refresh(); showToast(enabled ? '规则已启用' : '规则已停用');
+    }
+    async function updateRule(event) {
+      event.preventDefault();
+      await api('/api/rules/replace', { method: 'POST', body: JSON.stringify({
+        ids: editIds.value.split(','),
+        group_id: editGroup.value,
+        name: editName.value.trim(),
+        protocol: editProtocol.value,
+        listen_host: editListenHost.value.trim() || '0.0.0.0',
+        listen_port: Number(editListenPort.value),
+        target_host: editTargetHost.value.trim(),
+        target_port: Number(editTargetPort.value),
+        enabled: editEnabled.checked,
+      })});
+      closeEditRule();
+      await refresh();
+      showToast('规则已修改');
+    }
+    async function deleteRule(id) {
+      if (!confirm('删除这条规则？')) return;
+      await api(`/api/rules/${id}`, { method: 'DELETE' });
+      await refresh(); showToast('规则已删除');
+    }
+    async function deleteRuleGroup(ids) {
+      if (!confirm('删除这条规则？')) return;
+      await api('/api/rules/delete', {method:'POST',body:JSON.stringify({ids:ids.split(',')})});
+      await refresh(); showToast('规则已删除');
+    }
+    async function deleteGroup(id) {
+      if (!confirm('删除分组及其所有规则？')) return;
+      await api(`/api/groups/${id}`, { method: 'DELETE' });
+      await refresh(); showToast('分组已删除');
+    }
+    window.addEventListener('unhandledrejection', e => showToast(e.reason.message));
+    refresh().catch(err => showToast(err.message));
+  </script>
+</body>
+</html>
